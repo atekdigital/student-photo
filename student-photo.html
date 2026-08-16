@@ -1,0 +1,173 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<meta name="theme-color" content="#06162d">
+<title>Student Photo</title>
+<style>
+:root{--navy:#06162d;--blue:#0789e8;--border:#d8dee7;--bg:#f7f9fc;--text:#101828}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;min-height:100%;font-family:Arial,Helvetica,sans-serif;background:var(--bg);color:var(--text)}
+body{display:flex;align-items:center;justify-content:center;padding:18px}
+.card{width:min(520px,100%);background:#fff;border-radius:22px;padding:22px;box-shadow:0 14px 45px rgba(10,30,60,.14)}
+.header{background:linear-gradient(145deg,#06162d,#0b2343);color:#fff;border-radius:17px;padding:20px;margin-bottom:18px}
+.title{font-size:24px;font-weight:900}.sub{margin-top:7px;font-size:13px;opacity:.78}
+.camera{display:none;width:100%;background:#000;border-radius:16px;overflow:hidden;position:relative}
+video{display:block;width:100%;aspect-ratio:3/4;object-fit:cover;background:#000}
+.preview{display:none;width:100%;border-radius:16px;overflow:hidden;background:#111}
+.preview img{display:block;width:100%;aspect-ratio:1/1;object-fit:cover}
+.actions{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:14px}
+button,label.fileBtn{min-height:52px;border:0;border-radius:11px;font-size:15px;font-weight:900;display:flex;align-items:center;justify-content:center;cursor:pointer;text-align:center}
+.primary{background:var(--blue);color:#fff}.secondary{background:#fff;color:#0759a7;border:1.5px solid #0789e8!important}
+.status{text-align:center;font-size:12px;color:#687386;margin-top:12px;min-height:18px}
+.hidden{display:none!important}
+.fileBtn{position:relative;overflow:hidden}.fileBtn input{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer}
+.close{width:100%;margin-top:10px;background:#f2f4f7;color:#344054}
+@media(max-width:390px){.card{padding:16px}.title{font-size:21px}}
+</style>
+</head>
+<body>
+<div class="card">
+  <div class="header"><div class="title" id="title">Take Student Photo</div><div class="sub" id="sub">Camera will open directly on this page.</div></div>
+
+  <div class="camera" id="cameraBox">
+    <video id="video" playsinline autoplay muted></video>
+  </div>
+
+  <div class="preview" id="previewBox"><img id="previewImg" alt="Selected photo"></div>
+
+  <div class="actions" id="cameraActions">
+    <button class="primary" id="captureBtn" type="button">CAPTURE PHOTO</button>
+    <button class="secondary" id="switchBtn" type="button">SWITCH CAMERA</button>
+  </div>
+
+  <div class="actions" id="browseActions">
+    <label class="fileBtn primary">CHOOSE PHOTO<input id="fileInput" type="file" accept="image/*"></label>
+    <button class="secondary" id="sendBrowseBtn" type="button" disabled>USE PHOTO</button>
+  </div>
+
+  <div class="actions hidden" id="resultActions">
+    <button class="primary" id="sendBtn" type="button">USE THIS PHOTO</button>
+    <button class="secondary" id="retryBtn" type="button">RETRY</button>
+  </div>
+
+  <button class="close" id="closeBtn" type="button">CANCEL</button>
+  <div class="status" id="status"></div>
+</div>
+
+<script>
+(function(){
+  'use strict';
+  var qs = new URLSearchParams(location.search);
+  var mode = qs.get('mode') || 'camera';
+  var video = document.getElementById('video');
+  var cameraBox = document.getElementById('cameraBox');
+  var previewBox = document.getElementById('previewBox');
+  var previewImg = document.getElementById('previewImg');
+  var cameraActions = document.getElementById('cameraActions');
+  var browseActions = document.getElementById('browseActions');
+  var resultActions = document.getElementById('resultActions');
+  var fileInput = document.getElementById('fileInput');
+  var captureBtn = document.getElementById('captureBtn');
+  var switchBtn = document.getElementById('switchBtn');
+  var sendBrowseBtn = document.getElementById('sendBrowseBtn');
+  var sendBtn = document.getElementById('sendBtn');
+  var retryBtn = document.getElementById('retryBtn');
+  var closeBtn = document.getElementById('closeBtn');
+  var status = document.getElementById('status');
+  var title = document.getElementById('title');
+  var sub = document.getElementById('sub');
+  var stream = null;
+  var facing = 'environment';
+  var selectedDataUrl = '';
+
+  function msg(text){status.textContent=text||''}
+  function stopStream(){
+    if(stream){stream.getTracks().forEach(function(t){t.stop()});stream=null}
+  }
+  function sendError(text){
+    if(window.opener){window.opener.postMessage({source:'student-photo-bridge',type:'photo-error',message:text},'*')}
+  }
+  function sendPhoto(){
+    if(!selectedDataUrl){msg('Please select a photo first.');return}
+    if(window.opener){
+      window.opener.postMessage({source:'student-photo-bridge',type:'photo-selected',dataUrl:selectedDataUrl},'*');
+      msg('Photo sent. Returning to registration…');
+      setTimeout(function(){window.close()},250);
+    }else{msg('Open this page from the registration form.')}
+  }
+  function fileToDataUrl(file){
+    return new Promise(function(resolve,reject){
+      var reader=new FileReader();
+      reader.onload=function(){resolve(reader.result)};
+      reader.onerror=reject;
+      reader.readAsDataURL(file);
+    });
+  }
+  function compressDataUrl(dataUrl){
+    return new Promise(function(resolve,reject){
+      var img=new Image();
+      img.onload=function(){
+        var max=1800, scale=Math.min(1,max/Math.max(img.naturalWidth,img.naturalHeight));
+        var w=Math.max(1,Math.round(img.naturalWidth*scale)), h=Math.max(1,Math.round(img.naturalHeight*scale));
+        var c=document.createElement('canvas'); c.width=w; c.height=h;
+        c.getContext('2d').drawImage(img,0,0,w,h);
+        resolve(c.toDataURL('image/jpeg',0.9));
+      };
+      img.onerror=reject; img.src=dataUrl;
+    });
+  }
+  async function startCamera(){
+    stopStream(); msg('Requesting camera permission…');
+    if(!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia){
+      sendError('This browser cannot open the camera. Please use Chrome or Safari.'); return;
+    }
+    try{
+      stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:facing},width:{ideal:1280},height:{ideal:1600}},audio:false});
+      video.srcObject=stream;
+      cameraBox.style.display='block';
+      previewBox.style.display='none';
+      resultActions.classList.add('hidden');
+      msg('Camera ready.');
+    }catch(e){sendError('Camera permission was denied or the camera is unavailable.');msg('Camera unavailable.');}
+  }
+  captureBtn.addEventListener('click',function(){
+    if(!video.videoWidth){msg('Camera is not ready.');return}
+    var canvas=document.createElement('canvas');
+    canvas.width=video.videoWidth; canvas.height=video.videoHeight;
+    canvas.getContext('2d').drawImage(video,0,0,canvas.width,canvas.height);
+    selectedDataUrl=canvas.toDataURL('image/jpeg',0.92);
+    previewImg.src=selectedDataUrl;
+    previewBox.style.display='block';
+    cameraActions.classList.add('hidden');
+    resultActions.classList.remove('hidden');
+    msg('Photo captured.');
+  });
+  switchBtn.addEventListener('click',function(){facing=facing==='environment'?'user':'environment';startCamera()});
+  retryBtn.addEventListener('click',function(){selectedDataUrl='';resultActions.classList.add('hidden');startCamera()});
+  sendBtn.addEventListener('click',sendPhoto);
+  sendBrowseBtn.addEventListener('click',sendPhoto);
+  fileInput.addEventListener('change',async function(){
+    var file=this.files&&this.files[0]; if(!file)return;
+    if(!/^image\//i.test(file.type)){sendError('Please choose an image file.');return}
+    try{
+      selectedDataUrl=await compressDataUrl(await fileToDataUrl(file));
+      previewImg.src=selectedDataUrl; previewBox.style.display='block'; browseActions.style.display='grid'; sendBrowseBtn.disabled=false; msg('Photo selected. Tap USE PHOTO.');
+    }catch(e){sendError('Could not read the selected photo.')}
+  });
+  closeBtn.addEventListener('click',function(){stopStream();if(window.opener)window.close();});
+
+  if(mode==='browse'){
+    title.textContent='Choose Student Photo'; sub.textContent='Choose a photo from Gallery / Files.';
+    cameraBox.style.display='none'; cameraActions.classList.add('hidden'); browseActions.classList.add('grid');
+    startDummyBrowse=function(){};
+  }else{
+    title.textContent='Take Student Photo'; sub.textContent='Allow camera permission, then capture the photo.';
+    browseActions.classList.add('hidden'); startCamera();
+  }
+  window.addEventListener('beforeunload',stopStream);
+})();
+</script>
+</body>
+</html>
